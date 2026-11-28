@@ -22,8 +22,9 @@
 //! Only the `payload` tree is ever written or pruned here; the user's Hermes
 //! home is never touched.
 //!
-//! Unix only, like the payload's launcher (T15's `bundled_launcher`): a Windows
-//! payload needs a Windows launcher first (docs/python-sidecar.md §5.4).
+//! Windows payloads are supported too: their venv layout uses plain files
+//! rather than the Unix interpreter symlinks, so archives containing symlinks
+//! are rejected there instead of depending on Windows symlink privileges.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -193,6 +194,7 @@ pub fn ensure_unpacked(
     // archive rebuilt under the same version, has to go before the rename.
     remove_any(&target);
     fs::rename(&staging, &target).at(&target)?;
+    configure_windows_python_home(&target)?;
     write_ready(&target, &manifest.sha256)?;
     prune_old(&root, &version);
 
@@ -224,6 +226,43 @@ pub fn read_manifest(path: &Path) -> Result<Manifest, InstallError> {
         });
     }
     Ok(manifest)
+}
+
+/// The Windows venv trampoline reads its base interpreter from `home` in
+/// `pyvenv.cfg`. That absolute path cannot be known when the payload is built,
+/// so the install rewrites it to the unpacked copy beside `hermes-payload/`.
+#[cfg(windows)]
+fn configure_windows_python_home(payload_dir: &Path) -> Result<(), InstallError> {
+    let config = payload_dir
+        .join("hermes-payload")
+        .join("venv")
+        .join("pyvenv.cfg");
+    if !config.is_file() {
+        return Ok(());
+    }
+    let text = fs::read_to_string(&config).at(&config)?;
+    let home = format!("home = {}", payload_dir.join("python").display());
+    let mut replaced = false;
+    let mut lines = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("home =") {
+                replaced = true;
+                home.as_str()
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>();
+    if !replaced {
+        lines.push(&home);
+    }
+    fs::write(&config, format!("{}\n", lines.join("\n"))).at(&config)
+}
+
+#[cfg(not(windows))]
+fn configure_windows_python_home(_payload_dir: &Path) -> Result<(), InstallError> {
+    Ok(())
 }
 
 fn bundled(payload_dir: PathBuf, data_dir: &Path) -> Bundled {
@@ -358,7 +397,13 @@ fn extract(archive: &Path, dest: &Path) -> Result<(), InstallError> {
                 if let Some(parent) = out.parent() {
                     fs::create_dir_all(parent).at(parent)?;
                 }
+                #[cfg(unix)]
                 std::os::unix::fs::symlink(&target, &out).at(&out)?;
+                #[cfg(not(unix))]
+                return Err(InstallError::UnsupportedEntry {
+                    path: member,
+                    kind: "symlink".to_owned(),
+                });
             }
             EntryType::Link => return Err(InstallError::HardLink(member)),
             other => {
@@ -429,9 +474,16 @@ fn symlink_stays_inside(link: &Path, target: &Path) -> bool {
     true
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> Result<(), InstallError> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).at(path)
+}
+
+/// Windows executability comes from the file extension, not a mode bit.
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) -> Result<(), InstallError> {
+    Ok(())
 }
 
 /// Removes a leftover staging dir, an older version, or an incomplete install
@@ -477,7 +529,7 @@ impl<T> AtPath<T> for io::Result<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Barrier};
@@ -1163,5 +1215,31 @@ mod tests {
             "{error}"
         );
         assert_nothing_installed(data.path(), "v1");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn install_rewrites_the_venv_home_to_the_unpacked_python() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let payload = root.path().join("hermes-payload");
+        fs::create_dir_all(payload.join("venv")).expect("venv");
+        fs::write(
+            payload.join("venv").join("pyvenv.cfg"),
+            "home = C:/build-machine/python\ninclude-system-site-packages = false\n",
+        )
+        .expect("write pyvenv.cfg");
+
+        configure_windows_python_home(root.path()).expect("rewrite home");
+
+        let text = fs::read_to_string(payload.join("venv").join("pyvenv.cfg")).expect("read");
+        assert!(text.contains(&format!(
+            "home = {}\n",
+            root.path().join("python").display()
+        )));
+        assert!(text.contains("include-system-site-packages = false\n"));
     }
 }

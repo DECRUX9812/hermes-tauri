@@ -295,11 +295,13 @@ fn the_bundled_command_listens_on_a_free_loopback_port() {
 fn the_bundled_env_keeps_all_state_under_the_data_dir() {
     let (fixture, _launcher) = fixture(true);
     let data_dir = fixture.bundled.data_dir.clone();
+    let payload_dir = fixture.bundled.payload_dir.clone();
     let config_dir = tempfile::tempdir().expect("tempdir");
     let inputs = Inputs::empty(config_dir.path().to_path_buf());
     let (config, _) =
         expect_configured(resolve_with_bundled(&inputs, Some(&fixture.bundled)).expect("resolve"));
 
+    let payload = payload_dir.join("hermes-payload");
     assert_eq!(
         config.env,
         vec![
@@ -313,18 +315,34 @@ fn the_bundled_env_keeps_all_state_under_the_data_dir() {
             ),
             ("HERMES_DISABLE_LAZY_INSTALLS".to_owned(), "1".to_owned()),
             ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
+            (
+                "HERMES_PLUS_HERMES_BIN".to_owned(),
+                payload
+                    .join("venv")
+                    .join("bin")
+                    .join("hermes")
+                    .to_string_lossy()
+                    .into_owned()
+            ),
+            (
+                "HERMES_PLUS_UI_DIR".to_owned(),
+                payload.join("ui_dist").to_string_lossy().into_owned()
+            ),
         ]
     );
-    for (key, value) in &config.env {
-        if key == "PYTHONDONTWRITEBYTECODE" || key == "HERMES_DISABLE_LAZY_INSTALLS" {
-            continue;
-        }
+    for key in ["HERMES_HOME", "HERMES_RUNTIME_DIR"] {
+        let value = config
+            .env
+            .iter()
+            .find(|(existing, _)| existing == key)
+            .map(|(_, value)| value)
+            .expect("bundled state path");
         assert!(
             Path::new(value).starts_with(&data_dir),
             "{key}={value} must be inside the app-data dir"
         );
         assert!(
-            !Path::new(value).starts_with(&fixture.bundled.payload_dir),
+            !Path::new(value).starts_with(&payload_dir),
             "{key}={value} must never point into the read-only payload"
         );
     }
@@ -392,7 +410,7 @@ fn a_config_file_url_without_a_command_spawns_the_bundled_payload() {
         launcher.to_str(),
         "the fallback is the bundled payload instead of NoCommand"
     );
-    assert_eq!(config.env.len(), 4, "the bundled env comes with it");
+    assert_eq!(config.env.len(), 6, "the bundled env comes with it");
 
     // Without a payload the file keeps today's shape: attach, nothing to spawn.
     let (config, _) = expect_configured(resolve_with_bundled(&inputs, None).expect("resolve"));
@@ -430,6 +448,7 @@ fn a_config_file_env_overrides_the_bundled_env() {
     let (config, _) =
         expect_configured(resolve_with_bundled(&inputs, Some(&fixture.bundled)).expect("resolve"));
 
+    let payload = fixture.bundled.payload_dir.join("hermes-payload");
     assert_eq!(
         config.env,
         vec![
@@ -440,6 +459,19 @@ fn a_config_file_env_overrides_the_bundled_env() {
             ),
             ("HERMES_DISABLE_LAZY_INSTALLS".to_owned(), "1".to_owned()),
             ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
+            (
+                "HERMES_PLUS_HERMES_BIN".to_owned(),
+                payload
+                    .join("venv")
+                    .join("bin")
+                    .join("hermes")
+                    .to_string_lossy()
+                    .into_owned()
+            ),
+            (
+                "HERMES_PLUS_UI_DIR".to_owned(),
+                payload.join("ui_dist").to_string_lossy().into_owned()
+            ),
         ],
         "the file's HERMES_HOME replaces the bundled one, with no duplicate key"
     );

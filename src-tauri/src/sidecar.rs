@@ -13,14 +13,7 @@ use serde::Serialize;
 use tauri::{ipc::CapabilityBuilder, AppHandle, Emitter, Manager, State, Url};
 
 use crate::config;
-#[cfg(unix)]
 use crate::payload::{self, PayloadSource};
-
-/// The payload to install. Windows ships none (the payload's launcher is a
-/// POSIX `sh` script, docs/python-sidecar.md §5.4), so there the value is a
-/// single compile-time `None` and the `payload` module does not exist.
-#[cfg(not(unix))]
-type PayloadSource = ();
 
 const PENDING_ROUTE_POLL: Duration = Duration::from_millis(250);
 const PENDING_ROUTE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -314,7 +307,6 @@ impl BootManager {
     /// is nothing to connect.
     fn resolve(&self, app: &AppHandle) -> Option<SidecarConfig> {
         let resolved = match &*self.payload {
-            #[cfg(unix)]
             Some(payload) => {
                 log("Preparing the bundled Hermes payload (a first run unpacks it)");
                 match payload::unpack(payload) {
