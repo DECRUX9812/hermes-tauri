@@ -578,18 +578,19 @@ fn is_executable_file(path: &Path) -> bool {
         Ok(metadata) => metadata,
         Err(_) => return false,
     };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    metadata.is_file() && executable_mode(&metadata)
+}
+
+#[cfg(unix)]
+fn executable_mode(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+/// Windows executability comes from the file extension, not a mode bit.
+#[cfg(not(unix))]
+fn executable_mode(_metadata: &fs::Metadata) -> bool {
+    true
 }
 
 fn present(value: Option<&str>) -> Option<&str> {
