@@ -384,25 +384,32 @@ fn free_loopback_port() -> Result<u16, ConfigError> {
 /// them here.
 fn bundled_env(payload_dir: &Path, data_dir: &Path) -> Vec<(String, String)> {
     let under = |name: &str| data_dir.join(name).to_string_lossy().into_owned();
-    let payload = payload_dir.join("hermes-payload");
-    #[cfg(windows)]
-    let hermes_bin = payload.join("venv").join("Scripts").join("hermes.exe");
-    #[cfg(not(windows))]
-    let hermes_bin = payload.join("venv").join("bin").join("hermes");
-    vec![
+    let env = vec![
         ("HERMES_HOME".to_owned(), under("hermes")),
         ("HERMES_RUNTIME_DIR".to_owned(), under("runtime")),
         ("HERMES_DISABLE_LAZY_INSTALLS".to_owned(), "1".to_owned()),
         ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
-        (
-            "HERMES_PLUS_HERMES_BIN".to_owned(),
-            hermes_bin.to_string_lossy().into_owned(),
-        ),
-        (
-            "HERMES_PLUS_UI_DIR".to_owned(),
-            payload.join("ui_dist").to_string_lossy().into_owned(),
-        ),
-    ]
+    ];
+    #[cfg(windows)]
+    let env = {
+        let mut env = env;
+        let payload = payload_dir.join("hermes-payload");
+        let hermes_bin = payload.join("venv").join("Scripts").join("hermes.exe");
+        env.extend([
+            (
+                "HERMES_PLUS_HERMES_BIN".to_owned(),
+                hermes_bin.to_string_lossy().into_owned(),
+            ),
+            (
+                "HERMES_PLUS_UI_DIR".to_owned(),
+                payload.join("ui_dist").to_string_lossy().into_owned(),
+            ),
+        ]);
+        env
+    };
+    #[cfg(not(windows))]
+    let _ = payload_dir;
+    env
 }
 
 /// The bundled variables first, then the config file's, so a user override of

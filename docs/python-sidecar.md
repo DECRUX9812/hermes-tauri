@@ -233,7 +233,8 @@ the main macOS work item.
 Ship the python-build-standalone **windows-msvc** build (interpreter is `python.exe`; the venv's
 `python.exe` is the entry point). The POSIX `#!/bin/sh` launcher does not run on Windows, so the
 shell enters the payload directly as `venv\Scripts\python.exe -m hermes_plus.cli serve` and exports
-the two `HERMES_PLUS_*` payload paths itself. The install rewrites `pyvenv.cfg`'s `home` to the
+the two `HERMES_PLUS_*` payload paths itself (the Unix launcher keeps owning its own defaults there).
+The install rewrites `pyvenv.cfg`'s `home` to the
 unpacked interpreter beside `hermes-payload/` because that absolute build-machine path cannot be
 known when the payload is built. Windows venvs use plain files rather than the Unix interpreter
 symlinks; the extractor rejects archive symlinks there rather than depending on Windows symlink
