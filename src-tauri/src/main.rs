@@ -4,7 +4,6 @@ mod deeplink;
 mod guard;
 mod hotkey;
 mod native;
-#[cfg(unix)]
 mod payload;
 mod polyfills;
 mod sidecar;
@@ -64,15 +63,10 @@ fn main() {
             // seconds, so the manager does that on a spawned thread and the
             // boot page shows the phase. Without a payload both files are
             // absent and the shell resolves its backend the usual way.
-            #[cfg(unix)]
             let payload = match (handle.path().resource_dir(), handle.path().app_data_dir()) {
                 (Ok(resource_dir), Ok(data_dir)) => payload::locate(&resource_dir, &data_dir),
                 _ => None,
             };
-            // The payload's launcher is a POSIX `sh` script, so no Windows
-            // build ships one (docs/python-sidecar.md §5.4).
-            #[cfg(not(unix))]
-            let payload = None;
 
             let manager = sidecar::BootManager::new(
                 config_dir.clone(),

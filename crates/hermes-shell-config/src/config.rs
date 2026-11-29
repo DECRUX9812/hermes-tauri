@@ -57,9 +57,9 @@ pub enum Resolved {
 /// `data_dir` is the per-user app-data directory; the payload never writes
 /// into `payload_dir`, which is read-only in a deb.
 ///
-/// Unix only for now: the payload's launcher is a POSIX `sh` script and there
-/// is no Windows launcher yet (docs/python-sidecar.md §5.4), so the bundled
-/// source never matches on Windows.
+/// Unix payloads enter through their POSIX `sh` launcher. Windows payloads
+/// have no shell script, so the resolver enters the venv interpreter directly
+/// (docs/python-sidecar.md §5.4).
 #[derive(Clone, Debug)]
 pub struct Bundled {
     pub payload_dir: PathBuf,
@@ -313,7 +313,7 @@ fn bundled_spawn(bundled: Option<&Bundled>) -> Result<Option<SidecarConfig>, Con
     let Some(bundled) = bundled else {
         return Ok(None);
     };
-    let Some(launcher) = bundled_launcher(&bundled.payload_dir) else {
+    let Some(mut command) = bundled_command(&bundled.payload_dir) else {
         return Ok(None);
     };
     // `hermes_plus` refuses `--port 0` (`ServeSettings.validate` requires
@@ -321,36 +321,45 @@ fn bundled_spawn(bundled: Option<&Bundled>) -> Result<Option<SidecarConfig>, Con
     // reports free; `hermes_plus` prints that port back in its login URL,
     // which is how the sidecar learns the origin.
     let port = free_loopback_port()?;
+    command.extend([
+        "--host".to_owned(),
+        "127.0.0.1".to_owned(),
+        "--port".to_owned(),
+        port.to_string(),
+    ]);
     Ok(Some(SidecarConfig {
-        command: vec![
-            launcher.to_string_lossy().into_owned(),
-            "--host".to_owned(),
-            "127.0.0.1".to_owned(),
-            "--port".to_owned(),
-            port.to_string(),
-        ],
-        env: bundled_env(&bundled.data_dir),
+        command,
+        env: bundled_env(&bundled.payload_dir, &bundled.data_dir),
         ..SidecarConfig::default()
     }))
 }
 
-/// The payload's launcher, or `None` when it cannot be run.
-#[cfg(unix)]
-fn bundled_launcher(payload_dir: &Path) -> Option<PathBuf> {
+/// The payload's argv prefix, or `None` when it cannot be run.
+///
+/// Unix has one launcher script that also exports its two payload paths. The
+/// Windows payload cannot execute that script, so it enters the venv Python
+/// directly; the same two paths are exported by [`bundled_env`] instead.
+fn bundled_command(payload_dir: &Path) -> Option<Vec<String>> {
     if !payload_dir.is_absolute() {
         return None;
     }
-    let launcher = payload_dir
-        .join("hermes-payload")
-        .join("bin")
-        .join("hermes-sidecar");
-    is_executable_file(&launcher).then_some(launcher)
-}
-
-/// No payload ships for Windows yet, so the bundled source never matches there.
-#[cfg(not(unix))]
-fn bundled_launcher(_payload_dir: &Path) -> Option<PathBuf> {
-    None
+    let payload = payload_dir.join("hermes-payload");
+    if cfg!(windows) {
+        let python = payload.join("venv").join("Scripts").join("python.exe");
+        is_executable_file(&python).then(|| {
+            vec![
+                python.to_string_lossy().into_owned(),
+                "-m".to_owned(),
+                "hermes_plus.cli".to_owned(),
+                "serve".to_owned(),
+            ]
+        })
+    } else if cfg!(unix) {
+        let launcher = payload.join("bin").join("hermes-sidecar");
+        is_executable_file(&launcher).then(|| vec![launcher.to_string_lossy().into_owned()])
+    } else {
+        None
+    }
 }
 
 /// A port that is free right now on 127.0.0.1, chosen by the OS.
@@ -369,15 +378,38 @@ fn free_loopback_port() -> Result<u16, ConfigError> {
 }
 
 /// The environment from docs/python-sidecar.md "Spawn command": all state
-/// lives under `data_dir`, never inside the read-only payload.
-fn bundled_env(data_dir: &Path) -> Vec<(String, String)> {
+/// lives under `data_dir`, never inside the read-only payload. The two payload
+/// paths name the stock Hermes child and renderer inside the payload; the Unix
+/// launcher already exports them, while the Windows direct-Python entry needs
+/// them here.
+fn bundled_env(payload_dir: &Path, data_dir: &Path) -> Vec<(String, String)> {
     let under = |name: &str| data_dir.join(name).to_string_lossy().into_owned();
-    vec![
+    let env = vec![
         ("HERMES_HOME".to_owned(), under("hermes")),
         ("HERMES_RUNTIME_DIR".to_owned(), under("runtime")),
         ("HERMES_DISABLE_LAZY_INSTALLS".to_owned(), "1".to_owned()),
         ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
-    ]
+    ];
+    #[cfg(windows)]
+    let env = {
+        let mut env = env;
+        let payload = payload_dir.join("hermes-payload");
+        let hermes_bin = payload.join("venv").join("Scripts").join("hermes.exe");
+        env.extend([
+            (
+                "HERMES_PLUS_HERMES_BIN".to_owned(),
+                hermes_bin.to_string_lossy().into_owned(),
+            ),
+            (
+                "HERMES_PLUS_UI_DIR".to_owned(),
+                payload.join("ui_dist").to_string_lossy().into_owned(),
+            ),
+        ]);
+        env
+    };
+    #[cfg(not(windows))]
+    let _ = payload_dir;
+    env
 }
 
 /// The bundled variables first, then the config file's, so a user override of
@@ -546,18 +578,19 @@ fn is_executable_file(path: &Path) -> bool {
         Ok(metadata) => metadata,
         Err(_) => return false,
     };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    metadata.is_file() && executable_mode(&metadata)
+}
+
+#[cfg(unix)]
+fn executable_mode(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+/// Windows executability comes from the file extension, not a mode bit.
+#[cfg(not(unix))]
+fn executable_mode(_metadata: &fs::Metadata) -> bool {
+    true
 }
 
 fn present(value: Option<&str>) -> Option<&str> {

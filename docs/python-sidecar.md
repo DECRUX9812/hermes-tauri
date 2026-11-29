@@ -231,12 +231,14 @@ the main macOS work item.
 ### 5.4 Windows
 
 Ship the python-build-standalone **windows-msvc** build (interpreter is `python.exe`; the venv's
-`python.exe` is the entry point). The POSIX `#!/bin/sh` launcher does not run on Windows, so ship a
-`hermes-sidecar.cmd` that derives its directory from `%~dp0` and `exec`s
-`%~dp0..\venv\Scripts\python.exe -m hermes_plus.cli serve %*` (or a tiny Rust launcher exe). If the
-launcher is delivered via `externalBin`, it needs the `-x86_64-pc-windows-msvc` suffix and the `.exe`
-extension. Killing the tree needs a Windows job object (already the plan for the sidecar manager). All
-**not verified** here.
+`python.exe` is the entry point). The POSIX `#!/bin/sh` launcher does not run on Windows, so the
+shell enters the payload directly as `venv\Scripts\python.exe -m hermes_plus.cli serve` and exports
+the two `HERMES_PLUS_*` payload paths itself (the Unix launcher keeps owning its own defaults there).
+The install rewrites `pyvenv.cfg`'s `home` to the
+unpacked interpreter beside `hermes-payload/` because that absolute build-machine path cannot be
+known when the payload is built. Windows venvs use plain files rather than the Unix interpreter
+symlinks; the extractor rejects archive symlinks there rather than depending on Windows symlink
+privileges. Killing the tree uses the sidecar manager's Windows job object.
 
 ### 5.5 Linux AppImage vs deb
 
@@ -413,6 +415,10 @@ and a deep link arriving during login can preempt the login page. The payload de
 - **Verified on this host:** build (full + `--slim`), relocation by `cp -a` and run from the moved
   copy (0 content hits, 0 bad symlinks), `/api/health` 200, `/api/plus/info`, UI index served, graceful
   stop with no leftovers, all sizes/timings above.
-- **Not verified:** every macOS item (nested Mach-O signing, notarization), every Windows item
-  (windows-msvc payload, `.cmd`/exe launcher, job objects), executable-bit preservation when Tauri
-  copies resources, and AppImage/deb end-to-end packaging.
+- **Verified in the Windows prototype:** a copied windows-msvc payload boots through the direct
+  `venv\Scripts\python.exe -m hermes_plus.cli serve` entry point, authenticated `/` and `/healthz`
+  return 200, and the Modern Bot Mode renderer loads.
+- **Not verified:** every macOS item (nested Mach-O signing, notarization), the full Windows
+  archive/installer path inside a bundled Tauri executable, Windows signing and installers, job-object
+  cleanup under the real shell, executable-bit preservation when Tauri copies resources, and
+  AppImage/deb end-to-end packaging.

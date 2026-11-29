@@ -10,7 +10,8 @@
 //! installer itself (`ensure_unpacked`) owns the archive format, the manifest
 //! hash check and the safe extraction.
 //!
-//! Unix only, like the payload's POSIX launcher (docs/python-sidecar.md §5.4).
+//! The installer is cross-platform; the platform-specific part is the argv the
+//! resolver builds after unpacking (docs/python-sidecar.md §5.4).
 
 use std::path::{Path, PathBuf};
 

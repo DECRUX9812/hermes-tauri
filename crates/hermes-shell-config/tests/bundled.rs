@@ -295,6 +295,7 @@ fn the_bundled_command_listens_on_a_free_loopback_port() {
 fn the_bundled_env_keeps_all_state_under_the_data_dir() {
     let (fixture, _launcher) = fixture(true);
     let data_dir = fixture.bundled.data_dir.clone();
+    let payload_dir = fixture.bundled.payload_dir.clone();
     let config_dir = tempfile::tempdir().expect("tempdir");
     let inputs = Inputs::empty(config_dir.path().to_path_buf());
     let (config, _) =
@@ -315,16 +316,19 @@ fn the_bundled_env_keeps_all_state_under_the_data_dir() {
             ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
         ]
     );
-    for (key, value) in &config.env {
-        if key == "PYTHONDONTWRITEBYTECODE" || key == "HERMES_DISABLE_LAZY_INSTALLS" {
-            continue;
-        }
+    for key in ["HERMES_HOME", "HERMES_RUNTIME_DIR"] {
+        let value = config
+            .env
+            .iter()
+            .find(|(existing, _)| existing == key)
+            .map(|(_, value)| value)
+            .expect("bundled state path");
         assert!(
             Path::new(value).starts_with(&data_dir),
             "{key}={value} must be inside the app-data dir"
         );
         assert!(
-            !Path::new(value).starts_with(&fixture.bundled.payload_dir),
+            !Path::new(value).starts_with(&payload_dir),
             "{key}={value} must never point into the read-only payload"
         );
     }
